@@ -120,8 +120,8 @@ need an optional evaluator: `eacl-caveats-jvm` on the JVM, or
 Add the evaluator alongside your backend dependency, at the same version:
 
 ```clojure
-{:deps {dev.eacl/eacl-datomic     {:mvn/version "8.0.0-RC-2026-09-12"}
-        dev.eacl/eacl-caveats-jvm {:mvn/version "8.0.0-RC-2026-09-12"}}}
+{:deps {dev.eacl/eacl-datomic     {:mvn/version "8.0.0-RC-2026-10-02"}
+        dev.eacl/eacl-caveats-jvm {:mvn/version "8.0.0-RC-2026-10-02"}}}
 ```
 
 Require it before writing a schema that uses a named condition:
@@ -595,8 +595,8 @@ backend's safe-retraction helper; see [safe deletion](../README.md#deleting-a-se
 
 For retained databases:
 
-1. Back up the database and complete the
-   [relationship storage migration](relationship-storage-v7-to-v8.md).
+1. Back up the database and complete the steps in
+   [Upgrading an existing database](index.md#upgrading-an-existing-database).
 2. Upgrade every serving Peer before allowing expiring or conditional writes.
 3. Install the JVM or portable evaluator, or supply a compatible one, if
    relations use named Caveats. Expiration alone needs none.

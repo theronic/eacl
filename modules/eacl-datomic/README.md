@@ -4,7 +4,7 @@ Use EACL to check permissions against data in your Datomic database. Add the
 adapter to `deps.edn`; it includes core and Datomic Peer:
 
 ```clojure
-{:deps {dev.eacl/eacl-datomic {:mvn/version "8.0.0-RC-2026-09-12"}}}
+{:deps {dev.eacl/eacl-datomic {:mvn/version "8.0.0-RC-2026-10-02"}}}
 ```
 
 The published build requires Java 25 or newer. This is a release candidate.
@@ -20,8 +20,9 @@ For a fresh database, call `eacl.datomic.schema/install!`, install your
 application schema, then create the client. Configure both ID converters if
 your application uses an attribute other than the default `:eacl/id`.
 
-For retained data, follow the [upgrade guide](../../docs/v8-backend-modules-and-upgrade.md#upgrading-an-application).
-Startup refuses an incompatible store; it does not migrate data for you.
+For a database written by an earlier EACL version, follow
+[Upgrading an existing database](../../docs/index.md#upgrading-an-existing-database).
+Client construction refuses an incompatible store; it does not migrate data.
 
 ## Writes and snapshots
 
