@@ -2060,6 +2060,43 @@
              (:rendered-page-hits after-high))
           "a lower-floor page cannot predecode-hit a stricter request"))))
 
+(deftest fully-consistent-cursor-after-revocation-is-a-consistency-conflict-test
+  (let [conn (datascript/create-conn)
+        client
+        (datascript/make-client
+         conn {:security-key "01234567890123456789012345678901"})
+        user (eacl/spice-object :user "revoked-user")
+        documents
+        (mapv #(eacl/spice-object :document (str "revoked-document-" %))
+              (range 4))
+        relationships (mapv #(eacl/->Relationship user :reader %) documents)
+        query {:subject user
+               :permission :view
+               :resource/type :document
+               :first 1
+               :consistency consistency/fully-consistent}]
+    (eacl/write-schema!
+     client
+     "definition user {}
+      definition document {
+        relation reader: user
+        permission view = reader
+      }")
+    (ds/transact! conn (mapv (fn [object] {:eacl/id (:id object)})
+                             (into [user] documents)))
+    (eacl/create-relationships! client relationships)
+    (let [cursor (get-in (eacl/lookup-resources client query)
+                         [:page-info :end-cursor])]
+      (eacl/delete-relationships! client relationships)
+      (is (= [] (:data (eacl/lookup-resources client (assoc query :first 10)))))
+      (is (= :eacl.consistency/cursor-consistency-conflict
+             (try
+               (eacl/lookup-resources client (assoc query :after cursor))
+               :continued
+               (catch #?(:clj clojure.lang.ExceptionInfo
+                         :cljs cljs.core.ExceptionInfo) thrown
+                 (:type (ex-data thrown)))))))))
+
 (deftest rendered-lookup-preserves-invalid-boundary-and-size-errors-test
   (let [client (seeded-client)
         base {:subject (contract/->user "user-1")
