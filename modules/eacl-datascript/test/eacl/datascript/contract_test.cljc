@@ -2060,6 +2060,43 @@
              (:rendered-page-hits after-high))
           "a lower-floor page cannot predecode-hit a stricter request"))))
 
+(deftest fully-consistent-cursor-after-revocation-is-a-consistency-conflict-test
+  (let [conn (datascript/create-conn)
+        client
+        (datascript/make-client
+         conn {:security-key "01234567890123456789012345678901"})
+        user (eacl/spice-object :user "revoked-user")
+        documents
+        (mapv #(eacl/spice-object :document (str "revoked-document-" %))
+              (range 4))
+        relationships (mapv #(eacl/->Relationship user :reader %) documents)
+        query {:subject user
+               :permission :view
+               :resource/type :document
+               :first 1
+               :consistency consistency/fully-consistent}]
+    (eacl/write-schema!
+     client
+     "definition user {}
+      definition document {
+        relation reader: user
+        permission view = reader
+      }")
+    (ds/transact! conn (mapv (fn [object] {:eacl/id (:id object)})
+                             (into [user] documents)))
+    (eacl/create-relationships! client relationships)
+    (let [cursor (get-in (eacl/lookup-resources client query)
+                         [:page-info :end-cursor])]
+      (eacl/delete-relationships! client relationships)
+      (is (= [] (:data (eacl/lookup-resources client (assoc query :first 10)))))
+      (is (= :eacl.consistency/cursor-consistency-conflict
+             (try
+               (eacl/lookup-resources client (assoc query :after cursor))
+               :continued
+               (catch #?(:clj clojure.lang.ExceptionInfo
+                         :cljs cljs.core.ExceptionInfo) thrown
+                 (:type (ex-data thrown)))))))))
+
 (deftest rendered-lookup-preserves-invalid-boundary-and-size-errors-test
   (let [client (seeded-client)
         base {:subject (contract/->user "user-1")
@@ -2730,6 +2767,99 @@
                       unused-bit-variant (conj unused-bit-variant))]
       (is (not= token variant))
       (is (= :eacl/invalid-zed-token (check variant)) variant))))
+
+(deftest zed-token-decoding-is-bounded-before-authentication-test
+  ;; A Zed token is decoded before its tag is checked. A token up to the size
+  ;; bound reaches authentication; a longer one, or one whose envelope is not
+  ;; a flat scalar map, is rejected before the reader runs. A real token with
+  ;; a maximum-length key id still verifies.
+  (let [long-kid (apply str (repeat 1022 "k"))
+        client (seeded-client
+                {:zed-token-keyring-controller
+                 (eacl/security-keyring {:keys {long-kid (vec (range 32))}
+                                         :active-kid long-kid})})
+        token (:zed/token
+               (eacl/create-relationship!
+                client (contract/->user "user-2") :owner
+                (contract/->account "account-1")))
+        check (fn [candidate]
+                (try
+                  (eacl/can? client
+                             (contract/->user "user-2") :admin
+                             (contract/->account "account-1")
+                             (consistency/at-least-as-fresh candidate))
+                  (catch #?(:clj clojure.lang.ExceptionInfo
+                            :cljs cljs.core.ExceptionInfo) error
+                    (select-keys (ex-data error) [:type :reason]))))
+        forge (fn [text]
+                (str causal-token/token-prefix
+                     (secure/b64url-encode (secure/utf8-bytes text))))
+        ;; 8.0.0-RC verified tokens of up to 65536 characters.
+        bound 65536
+        ;; Envelope bytes whose token is exactly `size` characters long.
+        envelope-bytes (fn [size]
+                         (quot (* 3 (- size (count causal-token/token-prefix))) 4))
+        ;; A well-formed envelope under this client's key id with a wrong
+        ;; tag, padded to a token of exactly `size` characters.
+        well-formed (fn [size]
+                      (let [envelope #(secure/encode-canonical
+                                       {:v secure/canonical-version :kid long-kid
+                                        :payload (apply str (repeat % "A"))
+                                        :tag "AAAA"})]
+                        (forge (envelope (- (envelope-bytes size)
+                                            (count (envelope 0)))))))
+        deep-at-bound (forge (str "{:kid "
+                                  (apply str (repeat (- (envelope-bytes bound) 7) "["))
+                                  "}"))]
+    (is (< 1024 (count token) bound))
+    (is (true? (check token)))
+    (doseq [[size reason] [[(dec bound) :authentication-failed]
+                           [bound :authentication-failed]
+                           ;; bound + 1 is not a Base64URL length
+                           [(+ 2 bound) :malformed-token]]
+            :let [forged (well-formed size)]]
+      (is (= size (count forged)))
+      (is (= {:type :eacl/invalid-zed-token :reason reason} (check forged)) size))
+    (is (= bound (count deep-at-bound)))
+    (doseq [forged [deep-at-bound
+                    (forge (str "{:kid " (apply str (repeat 200 "[")) "}"))
+                    (forge (str "{" (str/join " " (repeat 3000 "[1]")) "}"))
+                    (forge (str "{" (str/join " " (map #(str ":k" % " " %) (range 3000))) "}"))]]
+      (is (= {:type :eacl/invalid-zed-token :reason :malformed-token}
+             (check forged))))))
+
+(defn- nested-permission-schema [depth]
+  (str "definition user {}
+        definition doc {
+          relation aaa: user
+          permission ppp = " (apply str (repeat depth "(")) "aaa"
+       (apply str (repeat depth ")")) "
+        }"))
+
+(defn- schema-write-outcome [schema]
+  (try
+    (eacl/write-schema! (datascript/make-client (datascript/create-conn) {}) schema)
+    :accepted
+    (catch #?(:clj clojure.lang.ExceptionInfo :cljs cljs.core.ExceptionInfo) error
+      (select-keys (ex-data error) [:type :reason]))))
+
+(deftest deeply-nested-parentheses-are-a-typed-parse-error-test
+  (is (= :accepted (schema-write-outcome (nested-permission-schema 64))))
+  (is (= {:type :eacl.schema/parse-error :reason :nesting-depth}
+         (schema-write-outcome (nested-permission-schema 65))))
+  #?(:clj
+     ;; A caller on a small thread stack gets the typed error, never a raw
+     ;; StackOverflowError, for a schema within the nesting bound.
+     (let [outcome (promise)
+           thread (Thread. nil
+                           #(deliver outcome
+                                     (try (schema-write-outcome (nested-permission-schema 64))
+                                          (catch Throwable error (type error))))
+                           "small-stack-schema-write"
+                           (* 128 1024))]
+       (.start thread)
+       (is (= {:type :eacl.schema/parse-error :reason :stack-exhausted}
+              (deref outcome 60000 :timeout))))))
 
 (deftest page-request-errors-echo-the-callers-cursor-strings-test
   ;; Malformed page keys are rejected before any cursor is decoded, so the

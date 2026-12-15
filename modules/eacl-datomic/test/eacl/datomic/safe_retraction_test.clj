@@ -4,6 +4,7 @@
             [eacl.contract-support :as contract]
             [eacl.authorization.qualification-test :as qualification]
             [eacl.relationships.safe-retraction-contract :as control-contract]
+            [eacl.relationships.control-entity-contract :as control-entities]
             [eacl.core :as eacl]
             [eacl.datomic.core :as core]
             [eacl.datomic.datomic-helpers :refer [with-mem-conn]]
@@ -277,3 +278,38 @@
       :facts (fn [db eid] (mapv (fn [datom] [(d/ident db (:a datom)) (:v datom)]) (d/datoms db :eavt eid)))
       :revision d/basis-t
       :retract! #(deref (d/transact conn (safe-datomic/retract-entity-tx-data %)))})))
+
+(deftest control-entities-are-not-public-objects-and-resist-safe-retraction-test
+  (with-mem-conn [conn (conj schema/v8-schema
+                             {:db/ident :test/reference
+                              :db/valueType :db.type/ref
+                              :db/cardinality :db.cardinality/one})]
+    (let [client (core/make-client conn {})
+          user (eacl/spice-object :user "u")
+          document (eacl/spice-object :document "d")]
+      (control-entities/check!
+       client
+       #(deref (d/transact conn (mapv (fn [id] {:eacl/id id}) %)))
+       #(map :v (d/datoms (d/db conn) :aevt :eacl/id)))
+      (safe-datomic/install! conn)
+      (doseq [id ["eacl.wildcard-subject" "schema-string"]]
+        (let [error (try
+                      @(d/transact conn (safe-datomic/retract-entity-tx-data [:eacl/id id]))
+                      nil
+                      (catch Exception error error))]
+          (is (= :protected-control-entity
+                 (some #(:reason (ex-data %)) (take-while some? (iterate ex-cause error))))
+              id)))
+      (is (true? (eacl/can? client user :view document)))
+      (testing "a nested entity map cannot name an EACL attribute as a string"
+        (let [error (try
+                      (eacl/write-relationships!
+                       client
+                       {:updates [{:operation :create
+                                   :relationship (eacl/->Relationship user :editor document)}]
+                        :tx-data [{:db/id "app-entity"
+                                   :test/reference {":eacl/id" "smuggled"}}]})
+                      nil
+                      (catch clojure.lang.ExceptionInfo error (ex-data error)))]
+          (is (= :application-datoms (:reason error)))
+          (is (nil? (d/entid (d/db conn) [:eacl/id "smuggled"]))))))))

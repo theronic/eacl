@@ -49,6 +49,37 @@
       (is (= (:type failure) (:eacl/error failure)))
       (is (= removed-mode (:consistency failure))))))
 
+(deftest the-longest-issuable-token-verifies-and-a-longer-one-is-never-issued-test
+  ;; Scope at its maximum length, with an exact-locator string grown until
+  ;; the token reaches the size bound: the longest token `issue` mints still
+  ;; verifies, and one more locator character is refused when issued rather
+  ;; than producing a token that verification rejects.
+  (let [scope (apply str (repeat 4094 "\u20ac"))
+        basis {:backend :test
+               :source-id scope
+               :branch scope
+               :source-lifecycle #uuid "56e42789-dff4-5066-96c9-d275736f47e2"
+               :basis-kind :ordinary
+               :revision 41
+               :exact-locator 41
+               :backend-snapshot-id {:database-id :test :basis-t 41}}
+        issue (fn [locator-length]
+                (consistency/selected-basis-token
+                 (assoc basis :exact-locator (apply str (repeat locator-length "\u0001")))
+                 {:format-options format-options}))
+        issued? #(nil? (error-data (fn [] (issue %))))
+        longest (loop [low 1000 high 4096]
+                  (if (= (inc low) high)
+                    low
+                    (let [middle (quot (+ low high) 2)]
+                      (if (issued? middle) (recur middle high) (recur low middle)))))
+        token (issue longest)
+        bound causal-token/maximum-token-characters]
+    (is (< (- bound 16) (count token) (inc bound)))
+    (is (= scope (:source-id (causal-token/token-data format-options token))))
+    (is (= {:type :eacl/invalid-zed-token :reason :too-large}
+           (select-keys (error-data #(issue (inc longest))) [:type :reason])))))
+
 (deftest selected-basis-token-uses-only-closed-basis-identity-test
   (let [basis
         {:backend :test

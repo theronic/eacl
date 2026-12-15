@@ -77,6 +77,7 @@
             [eacl.operator.vector-evaluator-test]
             [eacl.operator.batch-schedule-test]
             [eacl.operator.lookup-test]
+            [eacl.operator.mixed-subject-type-test]
             [eacl.operator.feature-gate-test]
             [eacl.operator.recursive-test]
             [eacl.operator.delegated-recursion-test]
@@ -213,6 +214,7 @@
                'eacl.operator.vector-evaluator-test
                'eacl.operator.batch-schedule-test
                'eacl.operator.lookup-test
+               'eacl.operator.mixed-subject-type-test
                'eacl.operator.feature-gate-test
                'eacl.operator.recursive-test
                'eacl.operator.delegated-recursion-test

@@ -202,6 +202,61 @@
       (finally
         (d/release conn)))))
 
+(deftest fully-consistent-cursors-never-resume-a-revoked-history-snapshot-test
+  ;; A history store keeps the cursor's exact snapshot readable. Under full
+  ;; consistency a continuation whose proof changed must fail rather than page
+  ;; through grants that have since been revoked, in either direction.
+  (let [conn (datahike/create-conn nil {:keep-history? true})
+        authorization (client conn)
+        users (mapv #(eacl/spice-object :user (str "user-" %)) (range 6))
+        documents (mapv #(eacl/spice-object :document (str "document-" %)) (range 6))
+        relationships (distinct
+                       (concat (for [doc documents]
+                                 (eacl/->Relationship (first users) :reader doc))
+                               (for [reader users]
+                                 (eacl/->Relationship reader :reader (first documents)))))
+        resources {:subject (first users) :permission :view :resource/type :document
+                   :consistency consistency/fully-consistent}
+        subjects {:resource (first documents) :permission :view :subject/type :user
+                  :consistency consistency/fully-consistent}]
+    (try
+      (eacl/write-schema! authorization schema)
+      (d/transact conn (mapv (fn [{:keys [id]}] {:eacl/id id}) (concat users documents)))
+      (eacl/create-relationships! authorization relationships)
+      (let [pages (fn [lookup query]
+                    (let [first-page (lookup authorization (assoc query :first 2))]
+                      [first-page
+                       (lookup authorization
+                               (assoc query :first 2
+                                      :after (get-in first-page [:page-info :end-cursor])))]))
+            [_ second-resources] (pages eacl/lookup-resources resources)
+            [_ second-subjects] (pages eacl/lookup-subjects subjects)
+            continuations
+            {:lookup-resources-after
+             #(eacl/lookup-resources
+               authorization
+               (assoc resources :first 2
+                      :after (get-in second-resources [:page-info :end-cursor])))
+             :lookup-resources-before
+             #(eacl/lookup-resources
+               authorization
+               (assoc resources :last 2
+                      :before (get-in second-resources [:page-info :start-cursor])))
+             :lookup-subjects-after
+             #(eacl/lookup-subjects
+               authorization
+               (assoc subjects :first 2
+                      :after (get-in second-subjects [:page-info :end-cursor])))}]
+        (is (= 2 (count (:data second-resources))))
+        (is (= 2 (count (:data second-subjects))))
+        (eacl/delete-relationships! authorization relationships)
+        (is (= [] (:data (eacl/lookup-resources authorization (assoc resources :first 10)))))
+        (doseq [[label continue] continuations]
+          (is (= :eacl.consistency/cursor-consistency-conflict
+                 (:type (error-data continue)))
+              label)))
+      (finally (d/release conn)))))
+
 (deftest map-can-rejects-malformed-consistency-test
   (let [conn (datahike/create-conn)
         authorization (client conn)

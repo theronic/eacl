@@ -91,6 +91,7 @@
             [eacl.schema.errors :as schema-errors]
             [eacl.schema.expression-persistence :as expression-persistence]
             [eacl.schema.expression-policy :as expression-policy]
+            [eacl.relationships.safe-retraction :as safe-retraction]
             [eacl.schema.wildcard :as wildcard]
             [eacl.secure-format :as secure]
             [eacl.uuid :as uuid]
@@ -5022,15 +5023,23 @@
         object-id->entid (fn [db object-id]
                            (if (= wildcard/object-id object-id)
                              (wildcard-entid db)
-                             (let [lookup-ref (object-id->lookup-ref object-id)
-                                   eid ((:entid api) db lookup-ref)]
-                               (if (and (some? eid)
-                                        (or (not (vector? lookup-ref))
-                                            (not= :eacl/id (first lookup-ref))
-                                            (= wildcard/lookup-ref lookup-ref))
-                                        (= eid (wildcard-entid db)))
-                                 nil
-                                 eid))))
+                             (let [lookup-ref (object-id->lookup-ref object-id)]
+                               ;; EACL's own control entities (schema,
+                               ;; relations, permission expressions,
+                               ;; metadata) share :eacl/id with application
+                               ;; objects but are never public objects.
+                               (when-not (and (vector? lookup-ref)
+                                              (= :eacl/id (first lookup-ref))
+                                              (safe-retraction/control-entity-id?
+                                               (second lookup-ref)))
+                                 (let [eid ((:entid api) db lookup-ref)]
+                                   (if (and (some? eid)
+                                            (or (not (vector? lookup-ref))
+                                                (not= :eacl/id (first lookup-ref))
+                                                (= wildcard/lookup-ref lookup-ref))
+                                            (= eid (wildcard-entid db)))
+                                     nil
+                                     eid))))))
         custom-codec?
         (boolean
          (or entid->object-id

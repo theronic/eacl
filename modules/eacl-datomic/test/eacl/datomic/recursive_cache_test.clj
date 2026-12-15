@@ -502,6 +502,36 @@
                (-> (collect-forward cached-client query) :data peek :id))
             "a new enumeration observes the relationship write")))))
 
+(deftest fully-consistent-cursor-never-falls-back-to-revoked-exact-snapshot-test
+  (with-mem-conn [conn schema/v8-schema]
+    (let [client (core/make-client
+                  conn
+                  {:security-key "recursive-fully-consistent000000"})
+          query {:subject (spice-object :user (user-id 0))
+                 :permission :read
+                 :resource/type :account
+                 :first 2
+                 :consistency consistency/fully-consistent}]
+      (seed-recursive! conn client 6 1)
+      (let [cursor (page-end-cursor (eacl/lookup-resources client query))
+            relationships
+            (:data (eacl/read-relationships
+                    client
+                    {:resource/type :account
+                     :consistency consistency/fully-consistent}))]
+        (eacl/delete-relationships! client relationships)
+        (is (= [] (:data (eacl/lookup-resources
+                          client (assoc query :first 50))))
+            "a fresh fully consistent lookup observes the revocation")
+        (is (= :eacl.consistency/cursor-consistency-conflict
+               (try
+                 (eacl/lookup-resources
+                  client (assoc query :after cursor :first 50))
+                 :continued
+                 (catch clojure.lang.ExceptionInfo error
+                   (:type (ex-data error)))))
+            "the old cursor cannot serve the pre-revocation page")))))
+
 (deftest exact-cursor-fallback-never-violates-newer-freshness-floor-test
   (with-mem-conn [conn schema/v8-schema]
     (let [client (core/make-client

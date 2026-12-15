@@ -4,6 +4,7 @@
             [eacl.contract-support :as contract]
             [eacl.authorization.qualification-test :as qualification]
             [eacl.relationships.safe-retraction-contract :as control-contract]
+            [eacl.relationships.control-entity-contract :as control-entities]
             [eacl.core :as eacl]
             [eacl.datahike.core :as core]
             [eacl.datahike.db :as ddb]
@@ -314,3 +315,14 @@
             :facts ddb/entity-facts :revision :max-tx
             :retract! #(d/transact conn (safe-datahike/retract-entity-tx-data (d/db conn) %))})
           (finally (d/release conn) (d/delete-database config)))))))
+
+(deftest control-entities-are-not-public-objects-test
+  (doseq [[label config] modes]
+    (testing label
+      (let [conn (schema/create-conn nil config)]
+        (try
+          (control-entities/check!
+           (core/make-client conn {})
+           #(d/transact conn (mapv (fn [id] {:eacl/id id}) %))
+           #(map :v (d/datoms (d/db conn) {:index :aevt :components [:eacl/id]})))
+          (finally (d/release conn)))))))

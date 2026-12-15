@@ -66,8 +66,11 @@ default can be tightened or raised up to a portable hard ceiling.
 - The per-permission and aggregate expression limits bound each permission
   and the schema's permissions together, for example a permission deeper
   than `:maximum-source-depth` (64 levels by default).
-- The parser stops at 256 nested parentheses with `:eacl.schema/parse-error
-  {:reason :nesting-depth}`. This limit is fixed.
+- The parser stops at 64 nested parentheses (or caveat type arguments) with
+  `:eacl.schema/parse-error {:reason :nesting-depth}`. This limit is fixed.
+  Parentheses do not count toward `:maximum-source-depth`. A schema that
+  still exhausts the calling thread's stack is rejected with
+  `:eacl.schema/parse-error {:reason :stack-exhausted}`.
 - Partials expand by copying: `partial b { ...a ...a }` doubles `a`, and a
   few lines of such partials stand for billions of members (SpiceDB itself
   copies them all). Translating partials and expanding definitions visit at
@@ -95,7 +98,7 @@ leaf.
 
 | Error | Raised for |
 | --- | --- |
-| `:eacl.schema/parse-error` | Lexical and syntax errors. `:reason` is `:syntax`, `:invalid-character`, `:unterminated-string`, `:unterminated-comment`, `:nested-arrow`, `:arrow-function`, `:expiration-order`, `:unknown-use-flag`, `:use-after-definition`, `:import-not-allowed`, `:missing-caveat-expression` or `:nesting-depth`; `:line`, `:column`, `:expected` and `:found` locate it. |
+| `:eacl.schema/parse-error` | Lexical and syntax errors. `:reason` is `:syntax`, `:invalid-character`, `:unterminated-string`, `:unterminated-comment`, `:nested-arrow`, `:arrow-function`, `:expiration-order`, `:unknown-use-flag`, `:use-after-definition`, `:import-not-allowed`, `:missing-caveat-expression`, `:nesting-depth` or `:stack-exhausted`; `:line`, `:column`, `:expected` and `:found` locate it. |
 | `:eacl.schema/invalid-name` | A name breaks SpiceDB's name rules (`:kind`, `:name`, `:rule`) |
 | `:eacl.schema/duplicate-definition`, `-caveat`, `-relation`, `-permission`, `:eacl.schema/name-collision` | Reused names, including a caveat named like a definition |
 | `:eacl.schema/duplicate-relation-branch` | A subject type repeated in one relation (`user \| user`, `user \| user#...`) |

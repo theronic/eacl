@@ -5,10 +5,12 @@
   installation. The public transaction function deliberately takes only the
   native retractEntity target; it carries no EACL mutation envelope or journal
   state."
-  (:require [eacl.caveats.schema :as caveat-schema]
+  (:require [clojure.string :as str]
+            [eacl.caveats.schema :as caveat-schema]
             [eacl.relationships.qualifier :as qualifier]
             [eacl.relationships.endpoint-pair :as endpoint-pair]
-            [eacl.relationships.storage :as storage]))
+            [eacl.relationships.storage :as storage]
+            [eacl.schema.wildcard :as wildcard]))
 
 (def function-ident :eacl.fn/retractEntity)
 (def function-version 5)
@@ -64,6 +66,25 @@
     (fail! :invalid-target {:target target}))
   target)
 
+(def control-entity-ids
+  "Exact `:eacl/id` values of EACL-owned singleton control entities."
+  #{"schema-string" "datascript-metadata" "datalevin-metadata"
+    wildcard/entity-id})
+
+(def control-entity-id-prefixes
+  "`:eacl/id` prefixes of EACL-owned per-definition control entities:
+  relations, persisted permission expressions and legacy permission rows."
+  ["eacl.relation:" "eacl.permission-expression:" "eacl:permission:"])
+
+(defn control-entity-id?
+  "True when `id` is an `:eacl/id` that EACL reserves for its own control
+  entities. Such an ID never names an application object."
+  [id]
+  (and (string? id)
+       (or (contains? control-entity-ids id)
+           (boolean (some #(str/starts-with? id %)
+                          control-entity-id-prefixes)))))
+
 (defn protected-control-entity?
   "True when a pulled entity belongs to EACL's schema/control plane.
 
@@ -72,7 +93,7 @@
   generation remains authoritative."
   [{:keys [db-ident eacl-id relation-name permission-name schema-string
            qualified-control?]}]
-  (or (= "schema-string" eacl-id)
+  (or (control-entity-id? eacl-id)
       (some? relation-name)
       (some? permission-name)
       (some? schema-string)

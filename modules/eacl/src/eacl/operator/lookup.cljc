@@ -208,12 +208,19 @@
          least-path/reverse-page)
        (raw-options options)))))
 
-(defn- specialization-node [plan permission]
+(defn- specialization-node
+  "The certified direct kernel for this permission and subject type, if any.
+  A kernel answers only when the seekable executor accepts it for this
+  subject type (`seekable/eligible-relation-ids`): every operand relation
+  declares the type and the operands name distinct relations. Any other
+  request takes the generic route, which treats an operand without that type
+  as empty and evaluates `viewer - viewer` as empty."
+  [plan permission subject-type]
   (let [root-id (get (operator-plan/expression-roots plan) permission)
         source-id (get-in plan [:generators permission root-id :source-node])]
-    (some #(when (contains? #{:direct-k-way-intersection
-                              :direct-monotone-exclusion}
-                            (get-in plan [:specializations permission % :kind]))
+    (some #(when (seekable/eligible-relation-ids
+                  (get-in plan [:specializations permission %])
+                  subject-type)
              %)
           (distinct [root-id source-id]))))
 
@@ -377,7 +384,8 @@
                        :candidate-accept? candidate-accept?
                        :specialization-node
                        (when-not (false? (:direct-specializations? options))
-                         (specialization-node plan permission)))
+                         (specialization-node plan permission
+                                              (:subject-type options))))
         result-demand (inc page-size)]
     (loop [schedule (batch-schedule/initial result-demand candidate-window)
            boundary boundary
@@ -508,7 +516,8 @@
                        :candidate-accept? candidate-accept?
                        :specialization-node
                        (when-not (false? (:direct-specializations? options))
-                         (specialization-node plan permission)))
+                         (specialization-node plan permission
+                                              (:subject-type options))))
         target (when (some? count-limit) (inc count-limit))
         initial-width (if target
                         (min batch-schedule/maximum-width target)

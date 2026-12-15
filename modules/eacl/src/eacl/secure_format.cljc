@@ -1127,6 +1127,48 @@
          (b64url-encode
           (host-utf8 (encode-canonical envelope options))))))
 
+(defn- flat-envelope-text?
+  "True when `text` can only denote a flat map of a few scalar entries: one
+  outer brace pair, no other collection delimiter outside string literals,
+  and a small separator budget (the canonical four-entry envelope
+  `{:kid K, :payload P, :tag T, :v V}` uses ten). This linear scan runs
+  before the reader so unauthenticated input cannot make the
+  pre-authentication parse build nested or many-entry structures."
+  [^String text]
+  (let [length (count text)
+        last-index (dec length)]
+    (and (< 1 length)
+         (= 123 (string-code-unit-at text 0))
+         (= 125 (string-code-unit-at text last-index))
+         (loop [index 1
+                in-string? false
+                escaped? false
+                separators 0]
+           (if (== index last-index)
+             (not in-string?)
+             (let [code #?(:clj (int (.charAt text (unchecked-int index)))
+                           :cljs (.charCodeAt text index))]
+               (cond
+                 in-string?
+                 (recur (inc index)
+                        (or escaped? (not (== 34 code)))
+                        (and (not escaped?) (== 92 code))
+                        separators)
+
+                 (== 34 code)
+                 (recur (inc index) true false separators)
+
+                 ;; Reader whitespace: control characters, space, comma.
+                 (or (<= code 32) (== 44 code))
+                 (when (< separators 14)
+                   (recur (inc index) false false (inc separators)))
+
+                 :else
+                 (case code
+                   ;; { } [ ] ( ) open or close a collection.
+                   (123 125 91 93 40 41) false
+                   (recur (inc index) false false separators)))))))))
+
 (defn ^:no-doc decode-authenticated-envelope
   "Authenticates and decodes a token from `encode-authenticated`.
 
@@ -1141,10 +1183,13 @@
                      (or maximum-size default-maximum-size))
                  (str/starts-with? token prefix))
     (format-error! :malformed-token {}))
-  (let [envelope
+  (let [envelope-text (bytes->utf8
+                       (host-b64url-decode (subs token (count prefix))))
+        _ (when-not (flat-envelope-text? envelope-text)
+            (format-error! :malformed-token {}))
+        envelope
         (decode-canonical
-         (bytes->utf8
-          (host-b64url-decode (subs token (count prefix))))
+         envelope-text
          (assoc options :allowed-keys #{:v :kid :payload :tag}))
         {:keys [v kid payload tag]} envelope
         options (capture-keyring options)

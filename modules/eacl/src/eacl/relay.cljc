@@ -864,6 +864,16 @@
               (when-not (and (= :acl (:authorization-target-kind opts))
                              *acl-cursor-recovery-source*)
                 (snapshot-cursor-conflict!))
+              ;; A fully consistent request must answer at the selected
+              ;; current basis. The cursor's dependency proof differs from
+              ;; that basis, so continuing on the cursor's older exact
+              ;; snapshot would serve a superseded (possibly revoked) page.
+              (when (= :fully-consistent (:cursor-consistency-mode opts))
+                (consistency/cursor-conflict!
+                 {:cursor-order-hint
+                  (get-in envelope [:native-revision :revision])
+                  :requested-order-hint
+                  (:revision (:cursor-request-token opts))}))
               (when-not (exact-selection-capable?
                          *acl-cursor-recovery-source*)
                 (stale-context!

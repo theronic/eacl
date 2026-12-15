@@ -116,7 +116,11 @@ repair.
 
 Pass one shared new lifecycle as the optional second argument when processes
 exchange tokens. Also rotate after reset, restore, branch replacement, or
-another change that can reuse or regress native revision identities.
+another change that can reuse or regress native revision identities. This
+includes DataScript `reset-conn!`: a reset followed by a transaction can repeat
+a `:max-tx` the client has already cached under, and EACL cannot tell the two
+values apart. A cache that has not been rotated keeps serving answers from the
+replaced history, at every consistency level.
 
 Datomic excision and Datahike purge/cutoff or branch-force operations are
 destructive history boundaries. Quiesce all affected traffic, let the

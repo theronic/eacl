@@ -133,6 +133,12 @@ replacement:
    Peers exchange tokens, cursors, or cache snapshots.
 4. Resume traffic.
 
+EACL does not detect a replaced history on its own. For example, after
+DataScript `reset-conn!` to an earlier value and one more transaction, the
+connection is back at a revision that named a different database value. Until
+step 3 runs, a client can serve cached answers from the replaced history at any
+consistency level, including a cached ALLOW for a grant the new value lacks.
+
 Cache expiry does not repair dangling relationships. Rewriting an unchanged
 permission schema is not a cache flush.
 

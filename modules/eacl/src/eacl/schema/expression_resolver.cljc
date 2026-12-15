@@ -400,10 +400,11 @@
    (let [expression-limits
          (expression-policy/normalize-client-limits expression-limits)]
      (assoc
-      (resolve-parse-tree
-       (parser/parse-schema
-        schema-source
-        (select-keys expression-limits
-                     (keys expression-policy/schema-limits)))
-       expression-limits admission)
+      (parser/call-with-stack-guard
+       #(resolve-parse-tree
+         (parser/parse-schema
+          schema-source
+          (select-keys expression-limits
+                       (keys expression-policy/schema-limits)))
+         expression-limits admission))
       :expression-limits expression-limits))))
