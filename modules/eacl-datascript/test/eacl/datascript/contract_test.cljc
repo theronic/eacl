@@ -2828,6 +2828,39 @@
       (is (= {:type :eacl/invalid-zed-token :reason :malformed-token}
              (check forged))))))
 
+(defn- nested-permission-schema [depth]
+  (str "definition user {}
+        definition doc {
+          relation aaa: user
+          permission ppp = " (apply str (repeat depth "(")) "aaa"
+       (apply str (repeat depth ")")) "
+        }"))
+
+(defn- schema-write-outcome [schema]
+  (try
+    (eacl/write-schema! (datascript/make-client (datascript/create-conn) {}) schema)
+    :accepted
+    (catch #?(:clj clojure.lang.ExceptionInfo :cljs cljs.core.ExceptionInfo) error
+      (select-keys (ex-data error) [:type :reason]))))
+
+(deftest deeply-nested-parentheses-are-a-typed-parse-error-test
+  (is (= :accepted (schema-write-outcome (nested-permission-schema 64))))
+  (is (= {:type :eacl.schema/parse-error :reason :nesting-depth}
+         (schema-write-outcome (nested-permission-schema 65))))
+  #?(:clj
+     ;; A caller on a small thread stack gets the typed error, never a raw
+     ;; StackOverflowError, for a schema within the nesting bound.
+     (let [outcome (promise)
+           thread (Thread. nil
+                           #(deliver outcome
+                                     (try (schema-write-outcome (nested-permission-schema 64))
+                                          (catch Throwable error (type error))))
+                           "small-stack-schema-write"
+                           (* 128 1024))]
+       (.start thread)
+       (is (= {:type :eacl.schema/parse-error :reason :stack-exhausted}
+              (deref outcome 60000 :timeout))))))
+
 (deftest page-request-errors-echo-the-callers-cursor-strings-test
   ;; Malformed page keys are rejected before any cursor is decoded, so the
   ;; error data holds the caller's opaque strings, never a decrypted edge.

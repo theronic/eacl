@@ -43,8 +43,10 @@
 
 (def maximum-nesting-depth
   "Deepest parenthesis or caveat type-argument nesting the parser descends.
-   SpiceDB has no such bound; EACL's hard source-depth ceiling is the same."
-  256)
+   SpiceDB has no such bound. It equals EACL's default source-depth limit
+   (parentheses do not count toward source depth) and keeps the recursive
+   parse-tree walks well inside an ordinary thread stack."
+  64)
 
 (def use-flags (set (keys lexer/flag-keywords)))
 

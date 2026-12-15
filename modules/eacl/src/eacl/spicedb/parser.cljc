@@ -15,6 +15,21 @@
             [eacl.spicedb.syntax :as syntax]
             [eacl.spicedb.validation :as validation]))
 
+(defn ^:no-doc call-with-stack-guard
+  "Calls `f`, turning exhaustion of the calling thread's stack inside the
+  schema front end into the typed `:eacl.schema/parse-error`. Syntax bounds
+  nesting, but the parse-tree and validation walks are recursive and a
+  caller may run on a small stack; a schema that exhausts it is rejected,
+  never accepted and never surfaced as a raw host error."
+  [f]
+  (try
+    (f)
+    (catch #?(:clj StackOverflowError :cljs js/RangeError) _
+      (throw (ex-info "Schema parse error: the schema nests too deeply for the available stack."
+                      {:type :eacl.schema/parse-error
+                       :eacl/error :eacl.schema/parse-error
+                       :reason :stack-exhausted})))))
+
 (defn parse-schema
   "Parses one schema to a parse tree (see `eacl.spicedb.syntax`), or throws
    `:eacl.schema/parse-error`. When :maximum-schema-source-bytes is supplied,
@@ -53,7 +68,7 @@
                             :dimension :source-bytes
                             :maximum maximum-schema-source-bytes
                             :actual actual}))))))
-   (syntax/parse schema-str)))
+   (call-with-stack-guard #(syntax/parse schema-str))))
 
 ;; Pretty print parse tree
 ;; ============================================================================
