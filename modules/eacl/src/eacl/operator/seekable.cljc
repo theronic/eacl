@@ -260,6 +260,24 @@
                     right (if match? (second (advance options right)) right)]
                 (recur left right emissions)))))))))
 
+(defn eligible-relation-ids
+  "The relation ids a direct kernel merges for `subject-type`, driver first,
+  or nil when the kernel cannot answer for that subject type: it is not a
+  direct kernel, an operand relation does not declare the subject type, or
+  two operands name one relation (as in `viewer - viewer`). A lookup routes
+  every nil case through the generic plan."
+  [{:keys [kind typed-partitions driver operands]} subject-type]
+  (let [by-node (into {}
+                      (map (juxt :node :relation-eid))
+                      (get typed-partitions subject-type))
+        relation-ids (mapv by-node (into [driver] operands))]
+    (when (and (contains? #{:direct-k-way-intersection
+                            :direct-monotone-exclusion}
+                          kind)
+               (every? some? relation-ids)
+               (= (count relation-ids) (count (distinct relation-ids))))
+      relation-ids)))
+
 (defn page
   "Returns a raw exact generator page for one certified direct
    specialization, with the generic cover coordinates and qualified evidence.
@@ -274,12 +292,9 @@
      :counters {:commands 0 :fetched-values 0 :stream-opens 0 :emissions 0}}
     (let [permission (first (:operator-root-semantic cover-plan))
           specialization (get-in plan [:specializations permission specialization-node])
-          {:keys [kind typed-partitions driver operands]} specialization
-          by-node (into {} (map (juxt :node :relation-eid)) (get typed-partitions subject-type))
-          relation-ids (mapv by-node (into [driver] operands))
-          _ (when-not (and (contains? #{:direct-k-way-intersection :direct-monotone-exclusion} kind)
-                           (= (count relation-ids) (count (distinct relation-ids)))
-                           (every? some? relation-ids))
+          {:keys [kind driver operands]} specialization
+          relation-ids (eligible-relation-ids specialization subject-type)
+          _ (when-not relation-ids
               (invalid! :ineligible "Direct specialization is not eligible."
                         {:permission permission :node specialization-node :subject-type subject-type :kind kind}))
           coords-prefix (relation-path cover-plan specialization-node driver subject-type (first relation-ids))
