@@ -8,7 +8,7 @@
             [eacl.relationships.safe-retraction :as safe]))
 
 (def function-digest
-  "00c50c459a2b8bc69d103c0a4a03a5b0a6950fe76f9c2c9b32c376715c1530ba")
+  "51d2c1672d471731491411143dfbf2565a1103ba7896d84a50136ce3e479e788")
 
 (def function-doc
   (str safe/function-doc-prefix " v" safe/function-version
@@ -28,7 +28,9 @@
      (walk/postwalk-replace
       {'endpoint-value-constructor endpoint-pair/constructor-form
        'qualified-control-attributes safe/qualified-control-attributes
-       'qualified-schema-idents safe/qualified-schema-idents}
+       'qualified-schema-idents safe/qualified-schema-idents
+       'control-entity-ids safe/control-entity-ids
+       'control-entity-id-prefixes safe/control-entity-id-prefixes}
       '(let [endpoint-value endpoint-value-constructor
              invalid!
             (fn [reason data]
@@ -99,8 +101,12 @@
                 protected?
                 (fn [eid]
                   (let [entity (datomic.api/entity db eid)
-                        ident (:db/ident entity)]
-                    (or (= "schema-string" (:eacl/id entity))
+                        ident (:db/ident entity)
+                        eacl-id (:eacl/id entity)]
+                    (or (and (string? eacl-id)
+                             (or (contains? control-entity-ids eacl-id)
+                                 (some #(.startsWith ^String eacl-id ^String %)
+                                       control-entity-id-prefixes)))
                         (some? (:eacl/schema-string entity))
                         (some? (:eacl.relation/relation-name entity))
                         (some? (:eacl.permission/permission-name entity))

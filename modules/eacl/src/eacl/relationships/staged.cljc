@@ -213,6 +213,18 @@
       (= "eacl" (namespace attribute))
       (some-> (namespace attribute) (str/starts-with? "eacl."))))
 
+(defn- nested-protected-key?
+  "A nested map's key reaches EACL state when the native writer reads it as
+  an attribute: a keyword, a string with a leading colon (Datomic reads
+  \":eacl/id\" as :eacl/id), or an integer attribute entity id. Other keys
+  occur only in plain value maps, which stay admissible."
+  [k]
+  (cond
+    (keyword? k) (protected-attribute? k)
+    (string? k) (and (str/starts-with? k ":")
+                     (protected-attribute? (keyword (subs k 1))))
+    :else (integer? k)))
+
 (defn application-datoms
   "Admits caller composition without allowing mutations of EACL-owned state."
   [datoms reserved-qids]
@@ -234,7 +246,7 @@
   (doseq [node (tree-seq coll? seq datoms)
           :when (map? node)]
     (when (or (contains? reserved-qids (:db/id node))
-              (some #(and (keyword? %) (protected-attribute? %)) (keys (dissoc node :db/id))))
+              (some nested-protected-key? (keys (dissoc node :db/id))))
       (error! :application-datoms)))
   datoms)
 

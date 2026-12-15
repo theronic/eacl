@@ -5,6 +5,7 @@
             [eacl.contract-support :as contract]
             [eacl.authorization.qualification-test :as qualification]
             [eacl.relationships.safe-retraction-contract :as control-contract]
+            [eacl.relationships.control-entity-contract :as control-entities]
             [eacl.core :as eacl]
             [eacl.datascript.core :as core]
             [eacl.datascript.impl :as impl]
@@ -265,3 +266,20 @@
         :retract! #(ds/transact! conn ((if (= mode :named)
                                         safe-datascript/retract-entity-tx-data
                                         safe-datascript/direct-retract-entity-tx-data) %))}))))
+
+(deftest control-entities-are-not-public-objects-and-resist-safe-retraction-test
+  (let [conn (schema/create-conn)
+        client (core/make-client conn {})]
+    (control-entities/check!
+     client
+     #(ds/transact! conn (mapv (fn [id] {:eacl/id id}) %))
+     #(map :v (ds/datoms (ds/db conn) :aevt :eacl/id)))
+    (safe-datascript/install! conn)
+    (doseq [id ["eacl.wildcard-subject" "datascript-metadata" "schema-string"]]
+      (let [error (try
+                    (safe-datascript/retract-entity-function (ds/db conn) [:eacl/id id])
+                    nil
+                    (catch #?(:clj Exception :cljs :default) error error))]
+        (is (= :protected-control-entity (:reason (ex-data error))) id)))
+    (is (true? (eacl/can? client (eacl/spice-object :user "u") :view
+                          (eacl/spice-object :document "d"))))))
