@@ -36,13 +36,20 @@
         (and (false? added) (contains? attr-eids a)))
       tx-data))))
 
-(defn- datomic-cas-failure?
+(defn- datomic-contention?
+  "True for a native CAS failure, and for the selected-basis guard
+  (`:eacl.fn/assert-storage-basis`) that object-deletion batches carry
+  rejecting a basis another transaction advanced. Either way the planned
+  transaction did not commit and the writer must re-plan on a new basis."
   [throwable]
   (loop [cause throwable]
     (when cause
-      (if (= :db.error/cas-failed (:db/error (ex-data cause)))
-        true
-        (recur (.getCause ^Throwable cause))))))
+      (let [data (ex-data cause)]
+        (if (or (= :db.error/cas-failed (:db/error data))
+                (and (= :eacl.storage/upgrade-failed (:type data))
+                     (= :concurrent-write (:reason data))))
+          true
+          (recur (.getCause ^Throwable cause)))))))
 
 (defn- transact!
   [conn {:keys [tx-data]}]
@@ -137,7 +144,7 @@
    :transact! transact!
    :writer-max-attempts maximum-relationship-write-attempts
    :writer-max-transaction-size delete-object-batch-size
-   :writer-contention? datomic-cas-failure?
+   :writer-contention? datomic-contention?
    :prepare-relationship-tx
    (fn [db tx-data]
      (impl/optimistic-relationship-tx-data

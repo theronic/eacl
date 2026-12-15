@@ -185,6 +185,63 @@
                   (d/db conn)
                   (d/entid (d/db conn) [:eacl/id "u"])))))))
 
+(defn- seed-viewers!
+  "Client over a fresh schema in which user u views n documents."
+  [conn n]
+  (let [client (core/make-client conn {:security-key "delete-object-contention-0000000"})
+        user (spice-object :user "u")]
+    (eacl/write-schema! client "definition user {}
+                                definition document {
+                                  relation viewer: user
+                                  permission view = viewer
+                                }")
+    @(d/transact conn (cons {:eacl/id "u"}
+                            (for [i (range n)] {:eacl/id (str "d" i)})))
+    (doseq [part (partition-all 500 (range n))]
+      (eacl/create-relationships!
+       client (for [i part]
+                (eacl/->Relationship user :viewer (spice-object :document (str "d" i))))))
+    client))
+
+(defn- viewable-count [client]
+  (:count (eacl/count-resources client {:subject (spice-object :user "u")
+                                        :permission :view
+                                        :resource/type :document
+                                        :consistency :fully-consistent})))
+
+(defn- with-unrelated-writes
+  "Runs f while an unrelated application transaction commits just before
+  each EACL transaction for which (interfere? call-number) is true."
+  [interfere? f]
+  (let [transact d/transact calls (atom 0)]
+    (with-redefs [d/transact (fn [conn tx-data]
+                               (when (interfere? (swap! calls inc))
+                                 @(transact conn [{:db/doc "unrelated application write"}]))
+                               (transact conn tx-data))]
+      (f))))
+
+(deftest delete-object-completes-under-unrelated-concurrent-writes-test
+  (with-mem-conn [conn schema/v8-schema]
+    (let [client (seed-viewers! conn 2500)]
+      (is (= 2500 (viewable-count client)))
+      (with-unrelated-writes #(= 2 %)
+        #(eacl/delete-object! client (spice-object :user "u")))
+      (is (zero? (viewable-count client))
+          "an unrelated write between batches does not leave a partial revocation"))))
+
+(deftest delete-object-under-sustained-interference-ends-in-typed-contention-test
+  (with-mem-conn [conn schema/v8-schema]
+    (let [client (seed-viewers! conn 10)
+          data (with-unrelated-writes (constantly true)
+                 #(try (eacl/delete-object! client (spice-object :user "u"))
+                       nil
+                       (catch clojure.lang.ExceptionInfo error
+                         (ex-data error))))]
+      (is (= :eacl/relationship-contention (:type data)))
+      (is (= :eacl/relationship-contention (:eacl/error data)))
+      (is (= 10 (viewable-count client))
+          "a stale plan never commits"))))
+
 (deftest delete-object-discovery-is-lazy-and-nonduplicating-test
   (with-mem-conn [conn schema/v8-schema]
     (let [relationship-count 20
