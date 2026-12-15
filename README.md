@@ -268,7 +268,7 @@ Consider 10,000 online users: how often should clients re-query to keep their UI
 What if you could compute exactly which users are affected by every DB write and notify only those clients, in real-time?
 - Well, EACL already knows which resources each subject (or principal) can access based on your [permission schema](#schema--relationships).
 - The EACL backends support transaction listeners via `d/listen`, so you can inspect `tx-data` for every transaction, and call EACL's efficient `eacl/lookup-subjects` to retrieve a list of users who can see the affected resource, filter it down to online users and notify them. Alternatively, call `eacl/can?` for each online user in parallel.
-- To compute perfect viewership for complex nested queries would require [Different Dataflow](https://timelydataflow.github.io/differential-dataflow/), but you can get 80-90% of the way there by leveraging the permission graph – as long as mutations touch a resource that the principal can see.
+- To compute perfect viewership for complex nested queries would require [Differential Dataflow](https://timelydataflow.github.io/differential-dataflow/), but you can get 80-90% of the way there by leveraging the permission graph – as long as mutations touch a resource that the principal can see.
 - EACL cursors do not expire, because we can leverage time in our supported backends and ensure cache coherence.
 
 ## EACL API
