@@ -14,6 +14,14 @@
     :exact-locator :issued-at :expires-at})
 (def maximum-exact-integer 9007199254740991)
 (def maximum-scope-characters 4096)
+(def maximum-token-characters
+  "Upper bound on an encoded v5 token. A token is decoded before it is
+  authenticated; this bound and the flat-envelope check in
+  `eacl.secure-format` bound the work an unauthenticated token can cause.
+  It is the bound 8.0.0-RC tokens were verified against, so every token that
+  release verified still verifies. `issue` refuses to mint a longer token, so
+  every issued token verifies."
+  65536)
 
 (defn now-seconds
   []
@@ -118,11 +126,15 @@
                     (update :branch #(or % nil))
                     (update :exact-locator #(or % nil)))]
     (validate-payload! payload)
-    (secure/encode-authenticated
-     (merge options
-            {:domain token-domain
-             :prefix token-prefix})
-     payload)))
+    (let [token (secure/encode-authenticated
+                 (merge options
+                        {:domain token-domain
+                         :prefix token-prefix})
+                 payload)]
+      (when (> (count token) maximum-token-characters)
+        (invalid-token! :too-large
+                        {:maximum-size maximum-token-characters}))
+      token)))
 
 (defn token-data
   "Authenticates a v5 token and optionally validates its source lifecycle."
@@ -139,7 +151,8 @@
             (merge options
                    {:domain token-domain
                     :prefix token-prefix
-                    :payload-keys payload-keys})
+                    :payload-keys payload-keys
+                    :maximum-size maximum-token-characters})
             token)
            (catch #?(:clj Exception :cljs :default) error
              (if (contains? #{:eacl/invalid-zed-token

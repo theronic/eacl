@@ -2768,6 +2768,66 @@
       (is (not= token variant))
       (is (= :eacl/invalid-zed-token (check variant)) variant))))
 
+(deftest zed-token-decoding-is-bounded-before-authentication-test
+  ;; A Zed token is decoded before its tag is checked. A token up to the size
+  ;; bound reaches authentication; a longer one, or one whose envelope is not
+  ;; a flat scalar map, is rejected before the reader runs. A real token with
+  ;; a maximum-length key id still verifies.
+  (let [long-kid (apply str (repeat 1022 "k"))
+        client (seeded-client
+                {:zed-token-keyring-controller
+                 (eacl/security-keyring {:keys {long-kid (vec (range 32))}
+                                         :active-kid long-kid})})
+        token (:zed/token
+               (eacl/create-relationship!
+                client (contract/->user "user-2") :owner
+                (contract/->account "account-1")))
+        check (fn [candidate]
+                (try
+                  (eacl/can? client
+                             (contract/->user "user-2") :admin
+                             (contract/->account "account-1")
+                             (consistency/at-least-as-fresh candidate))
+                  (catch #?(:clj clojure.lang.ExceptionInfo
+                            :cljs cljs.core.ExceptionInfo) error
+                    (select-keys (ex-data error) [:type :reason]))))
+        forge (fn [text]
+                (str causal-token/token-prefix
+                     (secure/b64url-encode (secure/utf8-bytes text))))
+        ;; 8.0.0-RC verified tokens of up to 65536 characters.
+        bound 65536
+        ;; Envelope bytes whose token is exactly `size` characters long.
+        envelope-bytes (fn [size]
+                         (quot (* 3 (- size (count causal-token/token-prefix))) 4))
+        ;; A well-formed envelope under this client's key id with a wrong
+        ;; tag, padded to a token of exactly `size` characters.
+        well-formed (fn [size]
+                      (let [envelope #(secure/encode-canonical
+                                       {:v secure/canonical-version :kid long-kid
+                                        :payload (apply str (repeat % "A"))
+                                        :tag "AAAA"})]
+                        (forge (envelope (- (envelope-bytes size)
+                                            (count (envelope 0)))))))
+        deep-at-bound (forge (str "{:kid "
+                                  (apply str (repeat (- (envelope-bytes bound) 7) "["))
+                                  "}"))]
+    (is (< 1024 (count token) bound))
+    (is (true? (check token)))
+    (doseq [[size reason] [[(dec bound) :authentication-failed]
+                           [bound :authentication-failed]
+                           ;; bound + 1 is not a Base64URL length
+                           [(+ 2 bound) :malformed-token]]
+            :let [forged (well-formed size)]]
+      (is (= size (count forged)))
+      (is (= {:type :eacl/invalid-zed-token :reason reason} (check forged)) size))
+    (is (= bound (count deep-at-bound)))
+    (doseq [forged [deep-at-bound
+                    (forge (str "{:kid " (apply str (repeat 200 "[")) "}"))
+                    (forge (str "{" (str/join " " (repeat 3000 "[1]")) "}"))
+                    (forge (str "{" (str/join " " (map #(str ":k" % " " %) (range 3000))) "}"))]]
+      (is (= {:type :eacl/invalid-zed-token :reason :malformed-token}
+             (check forged))))))
+
 (deftest page-request-errors-echo-the-callers-cursor-strings-test
   ;; Malformed page keys are rejected before any cursor is decoded, so the
   ;; error data holds the caller's opaque strings, never a decrypted edge.
