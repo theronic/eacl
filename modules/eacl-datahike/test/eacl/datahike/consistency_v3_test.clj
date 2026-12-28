@@ -233,6 +233,32 @@
         (is (= (inc (:misses before)) (:misses after)))
         (is (= (:exact-hits before) (:exact-hits after)))))))
 
+(deftest exact-commit-uses-connection-writer-capability-test
+  (let [conn (datahike/create-conn)]
+    (try
+      (let [live (d/db conn)
+            saved (update live :config dissoc :writer)
+            local (assoc-in live [:config :writer :extra] :process-local)
+            token {:exact-locator (str (random-uuid))}
+            publication? #(backend/supports? % :qualified-publication :atomic-prepared-v1)
+            exact (fn [current stored]
+                    (let [source (datahike-backend/source (atom current) {})]
+                      (with-redefs [d/commit-as-db (constantly stored)]
+                        (:adapter (source/invoke source :acquire-exact! token 0)))))]
+        (testing "newer Datahike commits omit process-local writer settings"
+          (let [adapter (exact local saved)
+                selected (:db (backend/state adapter))]
+            (is (publication? adapter))
+            (is (= {:backend :self} (:writer (ddb/db-config selected))))
+            (is (= (:meta saved) (:meta selected))))
+          (is (not (publication? (datahike-backend/basis-adapter saved {})))))
+        (testing "a stored local writer cannot qualify a remote or unknown connection"
+          (is (not (publication? (exact (assoc-in live [:config :writer :backend] :stream)
+                                        live))))
+          (is (not (publication? (exact saved live))))))
+      (finally
+        (d/release conn)))))
+
 (deftest exact-commit-selection-performs-zero-branch-head-reads-test
   (let [conn (datahike/create-conn)
         authorization (client conn)]
@@ -244,8 +270,12 @@
               (eacl/basis-token snapshot))]
         (d/transact conn [{:eacl/id "newer-unrelated-value"}])
         (let [head-reads (atom 0)
-              original-db d/db]
-          (with-redefs [d/db (fn [connection]
+              original-db d/db
+              original-commit d/commit-as-db]
+          (with-redefs [d/commit-as-db (fn [connection id]
+                                         (some-> (original-commit connection id)
+                                                 (update :config dissoc :writer)))
+                        d/db (fn [connection]
                                (swap! head-reads inc)
                                (original-db connection))]
             (eacl/with-snapshot
@@ -697,6 +727,8 @@
     ;; Datahike 0.8.1759's in-memory konserve backend cannot mark its
     ;; persistent-set roots (`:flush-before-marking`). Exercise the public GC
     ;; contract on the file backend, where the persisted roots are flushable.
+    ;; Each fixture owns its temporary store exclusively. Shared writers
+    ;; on newer Datahike retain recent objects for a grace period.
     (let [temp-dir
           (Files/createTempDirectory
            "eacl-datahike-gc-"
@@ -706,6 +738,7 @@
            nil
            {:store {:backend :file
                     :path (str temp-dir "/db")}
+            :writer {:backend :self :writer-ownership :exclusive}
             :keep-history? true})
           config (:config (d/db conn))
           authorization (client conn {:cache cache/no-cache})
@@ -742,6 +775,7 @@
            nil
            {:store {:backend :file
                     :path (str temp-dir "/db")}
+            :writer {:backend :self :writer-ownership :exclusive}
             :keep-history? false})
           config (:config (d/db conn))
           authorization (client conn {:cache cache/no-cache})
