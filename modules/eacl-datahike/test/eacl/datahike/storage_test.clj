@@ -653,12 +653,11 @@
                           (catch Exception error error))]
                 (is (some? raw)
                     "the loser observes the winner inside the transaction")
-                (is (nil? (:type (ex-data raw)))
-                    "Datahike reports the failing transaction function wrapped")
-                (is (= :eacl/relationship-conflict
-                       (:eacl/error
-                        (ex-data (datahike/typed-transaction-error raw))))
-                    "the typed conflict is recoverable from the cause chain"))
+                (doseq [error [raw (ex-info "transaction failed" {} raw)]]
+                  (is (= :eacl/relationship-conflict
+                         (:eacl/error
+                          (ex-data (datahike/typed-transaction-error error))))
+                      "the typed conflict survives both direct and wrapped failures")))
               (is (= :eacl/relationship-conflict
                      (error-type
                       #(transact! conn {:tx-data second-plan})))

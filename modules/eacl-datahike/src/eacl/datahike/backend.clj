@@ -122,10 +122,16 @@
         [(:type (ex-data error)) (:error (ex-data error))]))
 
 (defn- load-exact-commit
-  [conn locator token-data]
+  [conn direct? locator token-data]
   (when locator
     (try
-      (d/commit-as-db conn (UUID/fromString locator))
+      ;; Stored commits can omit :writer or describe a different process.
+      ;; Give the in-memory value only this connection's local writer
+      ;; marker. Both adapter and schema admission consult that value.
+      (when-let [db (d/commit-as-db conn (UUID/fromString locator))]
+        (if direct?
+          (assoc-in db [:config :writer] {:backend :self})
+          (update db :config dissoc :writer)))
       ;; A locator from another backend format is absence for the conditional
       ;; commit path. Temporal history may still reconstruct by revision.
       (catch IllegalArgumentException _
@@ -447,7 +453,7 @@
                (when (and (exact-commits? static-db)
                           (:exact-locator token-data))
                  (load-exact-commit
-                  conn (:exact-locator token-data) token-data))
+                  conn (direct-writer? static-db) (:exact-locator token-data) token-data))
                temporal-db
                (when (and (nil? commit-db)
                           (temporal-history? static-db)
